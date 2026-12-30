@@ -30,9 +30,45 @@ This compiler is one of several independent `atto-source.*` implementations. Its
 
 ## Current status
 
-**Scaffold only.** The `attoc-zig` stub prints its version and **refuses every compilation request** with exit code 2 and an `ATTO-E-CAPABILITY-UNSUPPORTED` message on stderr, so nothing can mistake it for a working compiler. Built and smoke-tested locally on macOS on 2026-12-25 with Zig 0.17.1; CI runs the same build and smoke test on Ubuntu (`.github/workflows/ci.yml`).
+**Default build.** The `attoc-zig` stub prints its version and **refuses every compilation request** with exit code 2 and an `ATTO-E-CAPABILITY-UNSUPPORTED` message on stderr, so nothing can mistake it for a working compiler. Built and smoke-tested locally on macOS on 2026-12-25 with Zig 0.17.1; CI runs the same build and smoke test on Ubuntu (`.github/workflows/ci.yml`).
 
 Capability state lives in [`atto-capabilities.json`](atto-capabilities.json): every feature is `not_executed`, certification `NOT_CERTIFIED`.
+
+## Hosted archive session preview
+
+An explicit Linux x86-64 build accepts only the straight-line archive-session-v1
+profile. The checker from a trusted atto-source.llvm checkout validates source,
+handle ownership and grant arguments at compile time. There is no general
+Atto frontend here. Keep the checker, launcher and host grants out of tenant
+VMs. Use a fresh build tree and absolute paths for LLVM and SOURCE.
+
+```sh
+set -e
+OBJ="$PWD/session.o"
+c++ -std=c++17 -DATTO_SESSION_LIBRARY -I"$LLVM/src/main/cpp" \
+  -c "$LLVM/native-deps/session-check.cpp" -o "$OBJ"
+zig build -Dsession-object="$OBJ" -Dsession-runtime="$(g++ -print-file-name=libstdc++.so)" -Dsession-unwind="$(g++ -print-file-name=libgcc_s.so.1)"
+ln -s zig-out/bin/attoc-zig driver
+./driver --native-session-v1 regular archive_store session_blocking "$HASH" "$SOURCE" > guest.zig
+zig build-obj -O ReleaseSmall -fPIC -femit-bin=guest.o guest.zig
+cc guest.o "$LLVM/native-deps/launch.c" -o guest
+```
+
+On a memory-constrained builder, the following direct driver build skips
+compilation of the Zig build runner. Use it in place of the zig build and
+symlink steps above with the same trusted OBJ. Use a fresh output path.
+
+```sh
+printf 'pub const session = true;\n' > session-options.zig
+zig build-exe -j1 -lc "$OBJ" "$(g++ -print-file-name=libstdc++.so)" \
+  "$(g++ -print-file-name=libgcc_s.so.1)" --dep features \
+  -Mroot=src/main.zig -Mfeatures=session-options.zig -femit-bin=driver
+```
+
+HASH is the host-approved SHA-256 of the installed archive_store image.
+Use the shared atto-platform-conformance/native-session-v1 harness for the
+worker setup, denial checks and actual SQLite round trips. The compiler
+object is a host tool. The guest links only the C launcher.
 
 ## Build and smoke test
 
