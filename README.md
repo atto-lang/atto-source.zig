@@ -54,6 +54,17 @@ zig build-obj -O ReleaseSmall -fPIC -femit-bin=guest.o guest.zig
 cc guest.o "$LLVM/native-deps/launch.c" -o guest
 ```
 
+On a memory-constrained builder, the following direct driver build skips
+compilation of the Zig build runner. Use it in place of the zig build and
+symlink steps above with the same trusted OBJ. Use a fresh output path.
+
+```sh
+printf 'pub const session = true;\n' > session-options.zig
+zig build-exe -j1 -lc "$OBJ" "$(g++ -print-file-name=libstdc++.so)" \
+  "$(g++ -print-file-name=libgcc_s.so.1)" --dep features \
+  -Mroot=src/main.zig -Mfeatures=session-options.zig -femit-bin=driver
+```
+
 HASH is the host-approved SHA-256 of the installed archive_store image.
 Use the shared atto-platform-conformance/native-session-v1 harness for the
 worker setup, denial checks and actual SQLite round trips. The compiler
