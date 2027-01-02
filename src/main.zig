@@ -10,7 +10,11 @@ pub fn main(init: std.process.Init) !u8 {
     defer args.deinit();
     _ = args.skip();
     if (args.next()) |first| {
-        if (@import("features").session and std.mem.eql(u8, first, "--native-session-v1")) {
+        const features = @import("features");
+        if (@hasDecl(features, "buffer") and features.buffer and std.mem.eql(u8, first, "--native-dep-v1")) {
+            return emitBuffer(init, &args);
+        }
+        if (features.session and std.mem.eql(u8, first, "--native-session-v1")) {
             return emitSession(init, &args);
         }
         if (std.mem.eql(u8, first, "--version") and args.next() == null) {
@@ -44,6 +48,30 @@ fn emitSession(init: std.process.Init, args: anytype) !u8 {
         \\}}
         \\
     , .{ std.mem.span(argv[5]), std.mem.sliceTo(&plan, 0) });
+    try std.Io.File.stdout().writeStreamingAll(init.io, source);
+    return 0;
+}
+
+extern fn atto_check_buffer_v1(argc: c_int, argv: [*]const [*:0]const u8) c_int;
+
+fn emitBuffer(init: std.process.Init, args: anytype) !u8 {
+    var argv: [8][*:0]const u8 = undefined;
+    argv[0] = "attoc-zig";
+    argv[1] = "--native-dep-v1";
+    for (argv[2..]) |*arg| arg.* = (args.next() orelse return 1).ptr;
+    if (args.next() != null or atto_check_buffer_v1(8, &argv) != 0) {
+        try std.Io.File.stderr().writeStreamingAll(init.io, "ATTO-E-BACKEND-BUFFER: rejected native call\n");
+        return 1;
+    }
+    // Only the checked identifiers and digest enter generated code.
+    var output: [1024]u8 = undefined;
+    const source = try std.fmt.bufPrint(&output,
+        \\extern fn atto_native_launch_buffer(c_int, [*][*:0]u8, [*:0]const u8, [*:0]const u8, [*:0]const u8) c_int;
+        \\export fn main(argc: c_int, argv: [*][*:0]u8) c_int {{
+        \\    return atto_native_launch_buffer(argc, argv, "{s}", "{s}", "{s}");
+        \\}}
+        \\
+    , .{ std.mem.span(argv[3]), std.mem.span(argv[4]), std.mem.span(argv[5]) });
     try std.Io.File.stdout().writeStreamingAll(init.io, source);
     return 0;
 }
